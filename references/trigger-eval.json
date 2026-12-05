@@ -1,0 +1,8 @@
+[
+  {"query":"用隔離唯讀 Grok 複審這份 sanitized code","should_trigger":true},
+  {"query":"檢查目前 Grok wrapper 的 free route health","should_trigger":true},
+  {"query":"第一次安裝並 OAuth 登入 Grok Build","should_trigger":false,"expected_skill":"grok-build-hermes-setup"},
+  {"query":"升級 Grok CLI 並驗證 codesign","should_trigger":false,"expected_skill":"grok-build-hermes-setup"},
+  {"query":"讓 Grok 直接修改專案檔案","should_trigger":false},
+  {"query":"把整個 home directory 給 Grok 看","should_trigger":false}
+]
