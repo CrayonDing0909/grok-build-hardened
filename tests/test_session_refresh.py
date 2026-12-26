@@ -20,6 +20,7 @@ SCENARIO = __SCENARIO__
 STATE = __STATE__
 CALLS = __CALLS__
 PIDS = __PIDS__
+RESPONSE = __RESPONSE__
 args = sys.argv[1:]
 if args == ["--version"]:
     print("grok 1.0.46")
@@ -45,8 +46,10 @@ if "models" in args:
 if not os.path.exists(STATE):
     print("Couldn't set model 'grok-4.7': unknown model id", file=sys.stderr)
     sys.exit(1)
-print(json.dumps({"text": "LOBSTER-READONLY-47", "modelUsage": {"grok-4.7": {}}}))
+print(RESPONSE)
 '''
+GROK_TEXT = "LOBSTER-READONLY-47"
+DEFAULT_RESPONSE = {"text": GROK_TEXT, "modelUsage": {"grok-4.7": {}}}
 
 
 def load_module():
@@ -89,20 +92,21 @@ class SessionRefreshTest(unittest.TestCase):
         import shutil
         shutil.rmtree(str(self.tmp), ignore_errors=True)
 
-    def install_fake(self, scenario):
+    def install_fake(self, scenario, response):
         source = (
             FAKE_GROK.replace("__SCENARIO__", repr(scenario))
             .replace("__STATE__", repr(str(self.state)))
             .replace("__CALLS__", repr(str(self.calls)))
             .replace("__PIDS__", repr(str(self.pids)))
+            .replace("__RESPONSE__", repr(json.dumps(response)))
         )
         fake = self.tmp / "grok"
         fake.write_text(source, encoding="utf-8")
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
         return fake
 
-    def run_wrapper(self, scenario, refresh_timeout=2):
-        fake = self.install_fake(scenario)
+    def run_wrapper(self, scenario, refresh_timeout=2, response=DEFAULT_RESPONSE):
+        fake = self.install_fake(scenario, response)
         m = self.module
         out, err = io.StringIO(), io.StringIO()
         argv = ["ask_grok.py", "--mode", "consult", "--prompt", "SECRET-PROMPT-MARKER", "--timeout", "20"]
@@ -116,6 +120,7 @@ class SessionRefreshTest(unittest.TestCase):
             start = time.monotonic()
             code = m.main()
             elapsed = time.monotonic() - start
+        self.output = out.getvalue() + err.getvalue()
         stream = out.getvalue() if code == 0 else err.getvalue()
         return code, json.loads(stream), elapsed
 
@@ -172,6 +177,44 @@ class SessionRefreshTest(unittest.TestCase):
         self.assertEqual(argv[argv.index("--model") + 1], "grok-4.7")
         self.assertIn("--disable-web-search", argv)
         self.assertLess(calls.index(refresh[0]), calls.index(model[0]))
+
+    def assert_route_rejected(self, response):
+        code, payload, _ = self.run_wrapper("refresh_ok", response=response)
+        self.assertEqual(code, 3)
+        self.assertIs(payload["ok"], False)
+        self.assertNotIn(GROK_TEXT, self.output)
+        return payload
+
+    def test_missing_model_usage_fails_closed(self):
+        self.assert_route_rejected({"text": GROK_TEXT})
+
+    def test_null_model_usage_fails_closed(self):
+        self.assert_route_rejected({"text": GROK_TEXT, "modelUsage": None})
+
+    def test_empty_model_usage_fails_closed(self):
+        self.assert_route_rejected({"text": GROK_TEXT, "modelUsage": {}})
+
+    def test_extra_model_after_pinned_model_fails_closed(self):
+        payload = self.assert_route_rejected(
+            {"text": GROK_TEXT, "modelUsage": {"grok-4.7": {}, "other-model": {}}})
+        self.assertIn("other-model", payload["route"])
+
+    def test_extra_model_before_pinned_model_fails_closed(self):
+        self.assert_route_rejected(
+            {"text": GROK_TEXT, "modelUsage": {"other-model": {}, "grok-4.7": {}}})
+
+    def test_only_another_model_fails_closed(self):
+        payload = self.assert_route_rejected(
+            {"text": GROK_TEXT, "modelUsage": {"other-model": {}}})
+        self.assertEqual(payload["route"], "other-model")
+
+    def test_non_object_model_usage_fails_closed(self):
+        for usage in ("grok-4.7", GROK_TEXT, ["grok-4.7"], [], 47, 0, True, False, ""):
+            with self.subTest(modelUsage=usage):
+                self.assert_route_rejected({"text": GROK_TEXT, "modelUsage": usage})
+
+    def test_non_object_response_fails_closed(self):
+        self.assert_route_rejected([DEFAULT_RESPONSE])
 
 
 if __name__ == "__main__":

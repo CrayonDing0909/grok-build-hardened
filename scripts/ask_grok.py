@@ -289,10 +289,10 @@ def main() -> int:
         emit({"ok": False, "error": "Grok returned invalid JSON"}, error=True)
         return 1
 
-    routes = list((raw.get("modelUsage") or {}).keys())
-    route = routes[0] if routes else MODEL
-    allowed_oauth_routes = {"grok-4.7"}
-    if route not in allowed_oauth_routes:
+    usage = raw.get("modelUsage") if isinstance(raw, dict) else None
+    # Never echo a non-object value: it could carry Grok's text.
+    route = ", ".join(usage) if isinstance(usage, dict) else None
+    if not isinstance(usage, dict) or list(usage) != [MODEL]:
         emit(
             {
                 "ok": False,
